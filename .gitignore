@@ -2,6 +2,9 @@
 # Nothing generated is tracked: clone, run .\setup-engine.ps1, then .\build.ps1.
 bin/
 
+# Portable release zips built by package-release.ps1 (uploaded to GitHub Releases, not committed)
+dist/
+
 # Local captures and logs
 *.mp4
 *.log

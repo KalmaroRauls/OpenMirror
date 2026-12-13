@@ -102,6 +102,13 @@ extensions, no background service, no telemetry.
 
 ## Getting started
 
+**Download (no setup).** Grab the latest `OpenMirror-v*-win64.zip` from the
+[Releases](https://github.com/KalmaroRauls/OpenMirror/releases) page, unzip it anywhere, and run
+`OpenMirror.exe`. The mirroring engine is included, so there is nothing to download and no setup
+script to run. Keep the folder together - the exe needs the `engine` folder beside it.
+
+**Build from source.** If you would rather build it yourself:
+
 ```powershell
 git clone https://github.com/KalmaroRauls/OpenMirror.git
 cd OpenMirror
@@ -109,6 +116,9 @@ cd OpenMirror
 .\build.ps1            # compiles bin\OpenMirror.exe (no SDK needed)
 .\bin\OpenMirror.exe   # start it
 ```
+
+To build the same portable zip that the Releases page ships, run `.\package-release.ps1` after the
+two steps above; it writes `dist\OpenMirror-v<version>-win64.zip`.
 
 Enable **USB debugging** on the phone, plug it in, accept the *Allow USB debugging* prompt (tick
 "always" so it only asks once), then hit **Refresh** and **Connect** in the window. The log tells

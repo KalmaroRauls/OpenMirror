@@ -1,0 +1,23 @@
+OpenMirror - third-party licenses
+=================================
+
+OpenMirror itself is MIT-licensed. See LICENSE.txt for the full text.
+
+The portable release also ships these third-party programs. They are made by
+other people and keep their own licenses. This file gives credit as their
+licenses require.
+
+1. scrcpy
+   What it is: the mirroring engine that shows the phone screen and sends input.
+   Author:    Genymobile and contributors (https://github.com/Genymobile/scrcpy)
+   License:   Apache License 2.0
+   Full text: licenses\scrcpy-LICENSE.txt (also in the engine folder)
+
+2. adb / Android platform-tools
+   What it is: the tool that talks to the phone (part of the scrcpy download).
+   Author:    Google (https://developer.android.com/tools/releases/platform-tools)
+   License:   Apache License 2.0
+
+Both scrcpy and adb are used without changes. OpenMirror does not claim to own
+them, and it does not change their license. If you redistribute this release,
+please keep this file and the license files with it.
