@@ -16,6 +16,10 @@ namespace OpenMirror
         public string VideoCodec = "";
         public bool Audio = true;
         public string AudioCodec = "";
+        // When this is on, the phone's pop-up keyboard stays hidden while you type from the PC.
+        // We do this by telling the phone that the PC keyboard is a real, plugged-in keyboard
+        // (scrcpy --keyboard=uhid). Most phones hide their own keyboard when a real one is attached.
+        public bool HideSoftKeyboard = false;
         public bool StayAwake = true;
         public bool TurnScreenOff = false;
         public bool AlwaysOnTop = false;
@@ -30,6 +34,7 @@ namespace OpenMirror
             MirrorOptions c = new MirrorOptions();
             c.BitRate = BitRate; c.MaxSize = MaxSize; c.MaxFps = MaxFps;
             c.VideoCodec = VideoCodec; c.Audio = Audio; c.AudioCodec = AudioCodec;
+            c.HideSoftKeyboard = HideSoftKeyboard;
             c.StayAwake = StayAwake; c.TurnScreenOff = TurnScreenOff;
             c.AlwaysOnTop = AlwaysOnTop; c.Fullscreen = Fullscreen;
             c.Record = Record; c.NoWindow = NoWindow;
@@ -119,6 +124,10 @@ namespace OpenMirror
             if (!string.IsNullOrEmpty(o.VideoCodec)) { sb.Append("--video-codec=").Append(o.VideoCodec).Append(' '); }
             if (!o.Audio) { sb.Append("--no-audio "); }
             if (!string.IsNullOrEmpty(o.AudioCodec)) { sb.Append("--audio-codec=").Append(o.AudioCodec).Append(' '); }
+            // Ask the engine to act like a real keyboard is plugged in. This is the only way the
+            // phone will keep its own on-screen keyboard hidden. It needs control, so we skip it
+            // when the window is off (for example, in a headless test).
+            if (o.HideSoftKeyboard && !o.NoWindow) { sb.Append("--keyboard=uhid "); }
             if (o.StayAwake && !o.NoWindow) { sb.Append("--stay-awake "); }
             if (o.TurnScreenOff && !o.NoWindow) { sb.Append("--turn-screen-off "); }
             if (o.AlwaysOnTop) { sb.Append("--always-on-top "); }

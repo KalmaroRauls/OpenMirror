@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
@@ -43,7 +44,8 @@ namespace OpenMirror
             info.AutoSize = true;
             info.Location = new Point(12, 10);
             info.Text = "Step 1 needs the USB cable once, to switch the phone to TCP/IP mode.\n" +
-                        "Afterwards both devices just need to be on the same Wi-Fi network.";
+                        "Afterwards both devices need the same Wi-Fi - or the same Tailscale network.\n" +
+                        "For Tailscale, press Use Tailscale to fill in the phone's 100.x address.";
             Controls.Add(info);
 
             Controls.Add(LabelAt("Phone address", 12, 62));
@@ -66,6 +68,7 @@ namespace OpenMirror
             Btn("Disconnect", 368, 96, 162, delegate { Step("disconnect"); });
 
             Btn("Back to USB mode", 12, 130, 170, delegate { Step("usb"); });
+            Btn("Use Tailscale", 190, 130, 150, delegate { DetectTailscale(); });
 
             Controls.Add(LabelAt("Android 11+ pairing", 12, 170));
             _pairBox = new TextBox();
@@ -233,6 +236,46 @@ namespace OpenMirror
             {
                 Say("could not read a Wi-Fi address; find it in Settings > About phone > status");
             }
+        }
+
+        /// <summary>
+        /// Puts the phone's Tailscale address (a number that starts with 100.) into the address
+        /// box. That lets the mirror work over Tailscale instead of the local Wi-Fi. To read the
+        /// address, the phone must already be connected by USB or Wi-Fi. If we cannot read it,
+        /// the user can type the 100.x address or a MagicDNS name by hand.
+        /// </summary>
+        private void DetectTailscale()
+        {
+            string serial = _serialProvider();
+            if (serial.Length == 0) { Say("no device selected yet - connect USB once or connect first, then Detect Tailscale"); return; }
+            // Try a few different commands to find the address, because phones do not all
+            // report their network details the same way.
+            string found = FindTailscaleAddress(_adb.Shell(serial, "ip -o addr", 15000).All);
+            if (found.Length == 0) { found = FindTailscaleAddress(_adb.Shell(serial, "ip addr", 15000).All); }
+            if (found.Length == 0) { found = FindTailscaleAddress(_adb.Shell(serial, "ip route", 15000).All); }
+            if (found.Length > 0)
+            {
+                _hostBox.Text = found;
+                Say("Tailscale address: " + found + ":" + _portBox.Text +
+                    " - make sure Tailscale is connected on both this PC and the phone, then Connect");
+            }
+            else
+            {
+                Say("no Tailscale address found - open the Tailscale app on the phone and make sure it is connected");
+                Say("you can also type the phone's 100.x address or MagicDNS name into the address box yourself");
+            }
+        }
+
+        /// <summary>
+        /// Finds the first Tailscale address in the phone's network text. Tailscale addresses
+        /// always start with "100." and the next number is between 64 and 127 (for example,
+        /// 100.101.5.7). Returns an empty string if there is no such address.
+        /// </summary>
+        private static string FindTailscaleAddress(string text)
+        {
+            if (string.IsNullOrEmpty(text)) { return ""; }
+            Match match = Regex.Match(text, @"\b(100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b");
+            return match.Success ? match.Groups[1].Value : "";
         }
 
         private void Say(string line)

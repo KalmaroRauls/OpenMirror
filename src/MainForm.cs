@@ -30,6 +30,8 @@ namespace OpenMirror
         private CheckBox _awakeCheck;
         private CheckBox _screenOffCheck;
         private CheckBox _topmostCheck;
+        private CheckBox _popMinCheck;
+        private CheckBox _hideKbCheck;
         private ComboBox _sizeBox;
         private TextBox _bitrateBox;
         private Panel _videoPanel;
@@ -44,12 +46,21 @@ namespace OpenMirror
         private Panel _sidePanel;
         private Button _popButton;
         private Button _compactButton;
+        private Panel _compactBar;
+        private AppSettings _settings;
+        private List<CompactAction> _actions;
+        private ToolTip _tips;
         private bool _compact;
+        private Size _preCompactClient;
         private bool _fullscreen;
         private bool _reembedAfterRestore;
         private string _wirelessAddress = "";
         private DateTime _nextWirelessRetry = DateTime.MinValue;
         private bool _wirelessRetryRunning;
+        // While we have the phone's keyboard turned off, we remember which phone it was and
+        // what its old setting was. That way we can put it back when the mirror stops.
+        private string _hideKbSerial = "";
+        private string _showImeOriginal = null;
 
         public MainForm(string engineRoot)
         {
@@ -61,6 +72,9 @@ namespace OpenMirror
             MinimumSize = new Size(940, 620);
             StartPosition = FormStartPosition.CenterScreen;
 
+            _tips = new ToolTip();
+            _settings = SettingsStore.Load();
+            BuildActions();
             BuildUi();
             KeyPreview = true;
             _videoPanel.SizeChanged += delegate { RepositionEmbedded(); };
@@ -97,6 +111,7 @@ namespace OpenMirror
             BuildTop();
             BuildStatus();
             BuildSide();
+            BuildCompactBar();
             BuildVideo();
         }
 
@@ -142,13 +157,23 @@ namespace OpenMirror
             _screenOffCheck = Check("Phone screen off", 456, 47, top, false);
             _embedCheck = Check("Embed", 590, 47, top, true);
             _topmostCheck = Check("Always on top", 664, 47, top, false);
+            // Sit just after "Always on top" however wide that label renders, so the two never collide.
+            int popMinX = Math.Max(772, _topmostCheck.Right + 10);
+            _popMinCheck = Check("Pop out when minimised", popMinX, 47, top, _settings.PopOutOnMinimize);
+            _tips.SetToolTip(_popMinCheck, "Move the mirror into its own window when OpenMirror is minimised, so the phone stays visible");
 
             // These two settings fight each other on the device, so wire them together.
             _awakeCheck.CheckedChanged += delegate { AwakeToggled(); };
             _screenOffCheck.CheckedChanged += delegate { ScreenOffToggled(); };
             _topmostCheck.CheckedChanged += delegate { ApplyTopmost(); };
+            _popMinCheck.CheckedChanged += delegate { PopOutOnMinimizeToggled(); };
 
             top.Controls.Add(Label("Window, screen and wireless", 10, 80));
+            _hideKbCheck = Check("Hide phone keyboard", 210, 78, top, _settings.HideKeyboard);
+            _tips.SetToolTip(_hideKbCheck,
+                "Keep the phone's on-screen keyboard hidden while you type from the PC " +
+                "(sends the PC keyboard as a physical keyboard)");
+            _hideKbCheck.CheckedChanged += delegate { HideKeyboardToggled(); };
 
             _popButton = Button("Pop out mirror", 10, 98, 110, top, delegate { PopOutMirror(); });
             _compactButton = Button("Compact view", 128, 98, 104, top, delegate { ToggleCompact(); });
@@ -156,6 +181,19 @@ namespace OpenMirror
             Button("Wireless...", 364, 98, 90, top, delegate { OpenWireless(); });
             Button("Screen off", 462, 98, 84, top, delegate { SendScreenShortcut(false); });
             Button("Screen on", 554, 98, 84, top, delegate { SendScreenShortcut(true); });
+
+            // Phone-style navigation, driven through the engine's own shortcuts so it works
+            // whether the mirror is embedded or popped out into its own window.
+            top.Controls.Add(Label("Navigation", 656, 80));
+            Button back = Button("Back", 656, 98, 54, top, delegate { SendNavShortcut('B', "Back"); });
+            _tips.SetToolTip(back, "Send Back to the device");
+            Button home = Button("Home", 714, 98, 54, top, delegate { SendNavShortcut('H', "Home"); });
+            _tips.SetToolTip(home, "Send Home to the device");
+            Button recents = Button("Recents", 772, 98, 64, top, delegate { SendNavShortcut('S', "Recents"); });
+            _tips.SetToolTip(recents, "Show recent apps on the device");
+
+            Button chooser = Button("Buttons...", 846, 98, 92, top, delegate { OpenCompactChooser(); });
+            _tips.SetToolTip(chooser, "Choose which buttons appear in compact view");
         }
 
         private void BuildStatus()
@@ -246,6 +284,124 @@ namespace OpenMirror
             _videoPanel.BringToFront();
         }
 
+        // ---- compact toolbar ---------------------------------------------------
+
+        /// <summary>
+        /// The one table describing every toolbar action, so the full toolbar and the
+        /// compact bar cannot drift apart. Actions flagged Always are not offered in the
+        /// chooser, so the user can never lock themselves out of getting back.
+        /// </summary>
+        private void BuildActions()
+        {
+            _actions = new List<CompactAction>();
+            AddAction("back", "Back", "back", "Send Back to the device", false, delegate { SendNavShortcut('B', "Back"); });
+            AddAction("home", "Home", "home", "Send Home to the device", false, delegate { SendNavShortcut('H', "Home"); });
+            AddAction("recents", "Recents", "recents", "Show recent apps on the device", false, delegate { SendNavShortcut('S', "Recents"); });
+            AddAction("screenshot", "Shot", "screenshot", "Save a screenshot of the phone", false, delegate { TakeScreenshot(); });
+            AddAction("popout", "Pop out", "popout", "Pop the mirror out into its own window, or dock it back", false, delegate { PopOutMirror(); });
+            AddAction("fullscreen", "Full", "fullscreen", "Fullscreen (F11)", false, delegate { ToggleFullscreen(); });
+            AddAction("wireless", "Wi-Fi", "wireless", "Wireless debugging...", false, delegate { OpenWireless(); });
+            AddAction("screenoff", "Off", "screenoff", "Turn the phone panel off (mirroring continues)", false, delegate { SendScreenShortcut(false); });
+            AddAction("screenon", "On", "screenon", "Turn the phone panel on", false, delegate { SendScreenShortcut(true); });
+            AddAction("checks", "Checks", "checks", "Run environment and device checks", false, delegate { RunChecks(); });
+            AddAction("fullview", "Full view", "fullview", "Leave compact view (Ctrl+M)", true, delegate { SetCompact(false); });
+            AddAction("settings", "Buttons...", "gear", "Choose which buttons appear in compact view", true, delegate { OpenCompactChooser(); });
+        }
+
+        private void AddAction(string id, string label, string icon, string tip, bool always, EventHandler invoke)
+        {
+            CompactAction action = new CompactAction();
+            action.Id = id;
+            action.Label = label;
+            action.IconId = icon;
+            action.Tooltip = tip;
+            action.Always = always;
+            action.Invoke = invoke;
+            _actions.Add(action);
+        }
+
+        /// <summary>A slim strip that replaces the whole control panel in compact view.</summary>
+        private void BuildCompactBar()
+        {
+            Panel bar = new Panel();
+            bar.Dock = DockStyle.Top;
+            bar.Height = 36;
+            bar.Visible = false;
+            Controls.Add(bar);
+            _compactBar = bar;
+            RebuildCompactBar();
+        }
+
+        /// <summary>(Re)builds the compact strip from the current settings.</summary>
+        private void RebuildCompactBar()
+        {
+            if (_compactBar == null || _actions == null || _settings == null) { return; }
+            // The buttons are recreated whenever the set changes, so dispose the old ones.
+            // Their Image is cleared first: the glyphs are shared, cached bitmaps and must
+            // not be disposed with the button that happens to be showing them.
+            List<Control> old = new List<Control>();
+            foreach (Control c in _compactBar.Controls) { old.Add(c); }
+            _compactBar.Controls.Clear();
+            foreach (Control c in old)
+            {
+                Button ob = c as Button;
+                if (ob != null) { ob.Image = null; }
+                c.Dispose();
+            }
+            int x = 6;
+            foreach (CompactAction action in _actions)
+            {
+                if (!action.Always && !_settings.Compact.Contains(action.Id)) { continue; }
+                Button b = MakeToolbarButton(action);
+                b.Location = new Point(x, 4);
+                _compactBar.Controls.Add(b);
+                x += b.Width + 4;
+            }
+        }
+
+        private Button MakeToolbarButton(CompactAction action)
+        {
+            Button b = new Button();
+            b.Height = 28;
+            b.Click += action.Invoke;
+
+            // The pop-out action doubles as dock-back, so its label, glyph and tooltip all
+            // follow the current state: the button always says what pressing it will do.
+            bool floating = action.Id == "popout" && _engine != null && _engine.Running && !_engine.Embedded;
+            string icon = floating ? "dock" : action.IconId;
+            string label = floating ? "Dock" : action.Label;
+            string tip = floating ? "Dock the mirror back into this window" : action.Tooltip;
+
+            if (_settings.Icons)
+            {
+                b.Text = "";
+                b.Image = ToolbarIcons.Get(icon);
+                b.ImageAlign = ContentAlignment.MiddleCenter;
+                b.Width = 32;
+            }
+            else
+            {
+                b.Text = label;
+                b.Width = Math.Max(52, 16 + label.Length * 7);
+            }
+            _tips.SetToolTip(b, tip.Length > 0 ? tip : label);
+            return b;
+        }
+
+        private void OpenCompactChooser()
+        {
+            List<CompactAction> optional = new List<CompactAction>();
+            foreach (CompactAction action in _actions) { if (!action.Always) { optional.Add(action); } }
+            CompactButtonsForm dialog = new CompactButtonsForm(optional, _settings);
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+            {
+                SettingsStore.Save(_settings);
+                RebuildCompactBar();
+                Log("[ui] compact toolbar: " + _settings.Compact.Count + " button(s), " +
+                    (_settings.Icons ? "icons" : "text"));
+            }
+        }
+
         private static Label Label(string text, int x, int y)
         {
             Label l = new Label();
@@ -291,6 +447,7 @@ namespace OpenMirror
             _engine = Engine.FromEngineRoot(_engineRoot, Log);
             _engine.Exited += delegate(object s, EventArgs e)
             {
+                RestoreSoftKeyboard();
                 SetStatus("disconnected");
                 if (_overlay != null) { _overlay.Hide(); }
             };
@@ -420,6 +577,7 @@ namespace OpenMirror
             o.BitRate = _bitrateBox.Text.Trim();
             o.MaxSize = _sizeBox.SelectedIndex <= 0 ? 0 : int.Parse((string)_sizeBox.SelectedItem);
             o.Audio = _audioCheck.Checked;
+            o.HideSoftKeyboard = _hideKbCheck.Checked;
             // A screen-off request is pointless together with keep-awake: the device's
             // stay_on_while_plugged_in flag forces the panel straight back on.
             o.TurnScreenOff = _screenOffCheck.Checked;
@@ -443,7 +601,9 @@ namespace OpenMirror
             string error = _engine.Start(serial);
             if (error.Length > 0) { Log("[ui] " + error); SetStatus(error); return; }
             SetStatus("mirroring " + serial);
+            if (_hideKbCheck.Checked) { ApplyHideKeyboard(serial); }
             if (_embedCheck.Checked) { StartEmbed(); }
+            if (_compact) { FitCompactWindowToDevice(); }
         }
 
         private void StartEmbed()
@@ -473,6 +633,7 @@ namespace OpenMirror
 
         private void Disconnect()
         {
+            RestoreSoftKeyboard();
             if (_engine != null) { _engine.Stop(); }
             SetStatus("stopped");
         }
@@ -482,6 +643,7 @@ namespace OpenMirror
             if (_deviceTimer != null) { _deviceTimer.Stop(); }
             if (_mapper != null) { _mapper.Dispose(); }
             if (_overlay != null) { _overlay.Close(); }
+            RestoreSoftKeyboard();
             if (_engine != null) { _engine.Stop(); }
         }
 
@@ -614,6 +776,7 @@ namespace OpenMirror
                    "log box      : " + _logBox.Bounds + Environment.NewLine +
                    "control list : " + _controlList.Bounds + Environment.NewLine +
                    "status label : " + _statusLabel.Bounds + Environment.NewLine +
+                   "compact bar  : " + (_compactBar == null ? "(none)" : _compactBar.Bounds.ToString()) + Environment.NewLine +
                    "profiles dir : " + KeyMapStore.ProfilesDirectory();
         }
 
@@ -657,6 +820,23 @@ namespace OpenMirror
             SetStatus(turnOn ? "turning the panel on" : "panel off - mirroring keeps working");
         }
 
+        /// <summary>
+        /// Phone-style Back / Home / Recents. Uses the engine's own shortcuts (MOD+b,
+        /// MOD+h, MOD+s) posted straight into the viewer window, so it works whether the
+        /// mirror is embedded or its own window, and does not depend on which window
+        /// currently has focus. Focus is handed back to the mirror afterwards so the
+        /// keyboard keeps reaching the device.
+        /// </summary>
+        private void SendNavShortcut(int vk, string label)
+        {
+            IntPtr viewer = _engine == null ? IntPtr.Zero : _engine.WindowHandle();
+            if (viewer == IntPtr.Zero) { SetStatus("connect first - navigation drives the running mirror"); return; }
+            Native.PostShortcut(viewer, true, false, vk);
+            Native.ForceForeground(viewer);
+            Log("[ui] sent " + label + " to the device");
+            SetStatus(label + " sent");
+        }
+
         private void ApplyTopmost()
         {
             if (_engine == null) { return; }
@@ -665,17 +845,192 @@ namespace OpenMirror
             Log(_topmostCheck.Checked ? "[ui] mirror window is now always on top" : "[ui] always-on-top off");
         }
 
+        /// <summary>
+        /// Remembers whether minimising should pop the mirror into its own window. The choice
+        /// lives in settings.json, so it survives a restart.
+        /// </summary>
+        private void PopOutOnMinimizeToggled()
+        {
+            _settings.PopOutOnMinimize = _popMinCheck.Checked;
+            SettingsStore.Save(_settings);
+            Log(_popMinCheck.Checked
+                ? "[ui] minimising will pop the mirror out so the phone stays visible"
+                : "[ui] minimising will keep the mirror with the window");
+        }
+
+        /// <summary>Saves the "hide keyboard" choice and tells the user when it will apply.</summary>
+        private void HideKeyboardToggled()
+        {
+            _settings.HideKeyboard = _hideKbCheck.Checked;
+            SettingsStore.Save(_settings);
+            Log(_hideKbCheck.Checked
+                ? "[ui] phone keyboard will stay hidden while typing (physical-keyboard mode)"
+                : "[ui] phone keyboard may appear on the device while typing (applies on the next Connect)");
+            if (_engine != null && _engine.Running && !_hideKbCheck.Checked) { RestoreSoftKeyboard(); }
+        }
+
+        /// <summary>
+        /// Turns off the phone's own pop-up keyboard for this session. The engine already pretends
+        /// the PC keyboard is a real keyboard; this also asks the phone to hide its pop-up keyboard
+        /// for a real keyboard. We save the phone's old setting so we can put it back later.
+        /// This runs in the background so the window does not freeze.
+        /// </summary>
+        private void ApplyHideKeyboard(string serial)
+        {
+            if (_adb == null || _adb.AdbPath.Length == 0 || serial.Length == 0) { return; }
+            string target = serial;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate(object state)
+            {
+                string original = _adb.GetShowImeWithHardKeyboard(target);
+                _adb.ForceHideSoftKeyboard(target);
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        _hideKbSerial = target;
+                        _showImeOriginal = original;
+                        Log("[ui] phone on-screen keyboard hidden (physical-keyboard mode); it returns when the mirror stops");
+                    });
+                }
+                catch { }
+            });
+        }
+
+        /// <summary>Puts the phone's keyboard setting back to how we found it.</summary>
+        private void RestoreSoftKeyboard()
+        {
+            string serial = _hideKbSerial;
+            string original = _showImeOriginal;
+            if (serial.Length == 0 || original == null || _adb == null) { return; }
+            _hideKbSerial = "";
+            _showImeOriginal = null;
+            string target = serial;
+            string value = original;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate(object state)
+            {
+                _adb.RestoreShowImeWithHardKeyboard(target, value);
+            });
+        }
+
         private void ToggleCompact() { SetCompact(!_compact); }
 
-        /// <summary>Hides the control side panel so only the mirror is left in the window.</summary>
+        /// <summary>
+        /// Compact view keeps only the mirror plus the toolbar buttons the user chose
+        /// (Buttons...). The whole control panel and the side panel go away; Ctrl+M or
+        /// the bar's Full view button brings them back.
+        /// </summary>
         private void SetCompact(bool on)
         {
+            if (on == _compact) { return; }
             _compact = on;
+
+            if (on)
+            {
+                _preCompactClient = ClientSize;
+                MinimumSize = new Size(220, 260);   // allow a narrow, phone-shaped window
+            }
+            if (_topPanel != null) { _topPanel.Visible = !on; }
             if (_sidePanel != null) { _sidePanel.Visible = !on; }
+            if (_compactBar != null) { _compactBar.Visible = on; }
             if (_compactButton != null) { _compactButton.Text = on ? "Full view" : "Compact view"; }
-            Log(on ? "[ui] compact view: side panel hidden (Ctrl+M brings it back)"
+
+            if (!on)
+            {
+                MinimumSize = new Size(940, 620);
+                // The full toolbar needs its width back; widen only if compact view narrowed us.
+                int restore = Math.Max(940, _preCompactClient.Width);
+                if (ClientSize.Width < restore) { ClientSize = new Size(restore, ClientSize.Height); }
+            }
+
+            Log(on ? "[ui] compact view: only the chosen buttons remain (Ctrl+M brings the full view back)"
                    : "[ui] full view restored");
             RepositionEmbedded();
+            if (on) { FitCompactWindowToDevice(); }
+        }
+
+        /// <summary>
+        /// Compact view is about the phone and little else, so size the window to the
+        /// device's own shape instead of leaving a wide letterbox around a portrait screen.
+        /// The display size is read from the device on a worker thread (its live size can
+        /// follow rotation, unlike the physical size), so the window never freezes on adb.
+        /// </summary>
+        private void FitCompactWindowToDevice()
+        {
+            if (!_compact || _engine == null || !_engine.Running || _adb == null) { return; }
+            if (_adb.AdbPath.Length == 0) { return; }
+            string serial = SelectedSerial();
+            if (serial.Length == 0) { return; }
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate(object state)
+            {
+                string size = _adb.DisplaySize(serial);
+                try { BeginInvoke((MethodInvoker)delegate { ApplyDeviceFit(size); }); }
+                catch { }
+            });
+        }
+
+        /// <summary>Shapes the window to the device aspect (runs on the UI thread).</summary>
+        private void ApplyDeviceFit(string size)
+        {
+            // Resizing from a callback must never be able to take the whole window down.
+            try { ShapeWindowToDevice(size); }
+            catch { }
+        }
+
+        private void ShapeWindowToDevice(string size)
+        {
+            if (!_compact) { return; }
+            int sw = 0;
+            int sh = 0;
+            if (!ParseSize(size, out sw, out sh) || sw <= 0 || sh <= 0) { return; }
+
+            if (WindowState == FormWindowState.Maximized) { WindowState = FormWindowState.Normal; }
+
+            int barH = _compactBar != null && _compactBar.Visible ? _compactBar.Height : 0;
+            int statusH = _statusLabel != null && _statusLabel.Visible ? _statusLabel.Height : 0;
+            int chromeH = Height - ClientSize.Height;   // title bar + borders
+            int chromeW = Width - ClientSize.Width;
+
+            Rectangle work = Screen.FromControl(this).WorkingArea;
+
+            int clientH = ClientSize.Height;
+            int maxClientH = work.Height - chromeH - 8;
+            if (clientH > maxClientH) { clientH = maxClientH; }
+
+            int videoH = clientH - barH - statusH;
+            if (videoH < 120) { videoH = 120; }
+            int videoW = (int)Math.Round(videoH * ((double)sw / (double)sh));
+
+            // Never narrower than the toolbar needs, and never wider than the screen allows.
+            int clientW = Math.Max(videoW, CompactBarContentWidth() + 12);
+            int maxClientW = work.Width - chromeW - 8;
+            if (clientW > maxClientW) { clientW = maxClientW; }
+
+            int x = Left;
+            int y = Top;
+            if (x + clientW + chromeW > work.Right) { x = Math.Max(work.Left, work.Right - clientW - chromeW); }
+            if (y + clientH + chromeH > work.Bottom) { y = Math.Max(work.Top, work.Bottom - clientH - chromeH); }
+            Location = new Point(x, y);
+            ClientSize = new Size(clientW, clientH);
+            Log("[ui] compact view shaped to the device screen (" + sw + "x" + sh + ")");
+        }
+
+        /// <summary>Right edge of the last compact-bar button (the strip's real width).</summary>
+        private int CompactBarContentWidth()
+        {
+            if (_compactBar == null) { return 0; }
+            int right = 0;
+            foreach (Control c in _compactBar.Controls) { if (c.Right > right) { right = c.Right; } }
+            return right;
+        }
+
+        private static bool ParseSize(string text, out int w, out int h)
+        {
+            w = 0;
+            h = 0;
+            if (string.IsNullOrEmpty(text)) { return false; }
+            string[] parts = text.Split('x');
+            if (parts.Length != 2) { return false; }
+            return int.TryParse(parts[0], out w) && int.TryParse(parts[1], out h);
         }
 
         private void ToggleFullscreen()
@@ -684,6 +1039,7 @@ namespace OpenMirror
             _fullscreen = true;
             if (_topPanel != null) { _topPanel.Visible = false; }
             if (_sidePanel != null) { _sidePanel.Visible = false; }
+            if (_compactBar != null) { _compactBar.Visible = false; }
             if (_statusLabel != null) { _statusLabel.Visible = false; }
             FormBorderStyle = FormBorderStyle.None;
             Bounds = Screen.FromControl(this).Bounds;
@@ -696,8 +1052,9 @@ namespace OpenMirror
             if (!_fullscreen) { return; }
             _fullscreen = false;
             FormBorderStyle = FormBorderStyle.Sizable;
-            if (_topPanel != null) { _topPanel.Visible = true; }
+            if (_topPanel != null) { _topPanel.Visible = !_compact; }
             if (_sidePanel != null) { _sidePanel.Visible = !_compact; }
+            if (_compactBar != null) { _compactBar.Visible = _compact; }
             if (_statusLabel != null) { _statusLabel.Visible = true; }
             Bounds = new Rectangle(Bounds.X + 40, Bounds.Y + 40, 1220, 780);
             Log("[ui] fullscreen left");
@@ -723,18 +1080,22 @@ namespace OpenMirror
                 if (_popButton != null) { _popButton.Text = "Pop out mirror"; }
                 SetStatus("mirror docked back into this window");
             }
+            RebuildCompactBar();
         }
 
         /// <summary>
-        /// An embedded mirror is a child window, so minimising would hide the phone too.
-        /// Pop it out instead, and dock it again when the window comes back.
+        /// An embedded mirror is a child window, so minimising would hide the phone too. When the
+        /// "Pop out when minimised" option is on (default off), pop it out instead and dock it
+        /// again when the window comes back.
         /// </summary>
         private void MinimizedEmbedded()
         {
+            if (!_settings.PopOutOnMinimize) { return; }
             if (_engine == null || !_engine.Embedded) { return; }
             _engine.Detach();
             _reembedAfterRestore = true;
             Log("[ui] mirror popped out so it stays visible while this window is minimised");
+            RebuildCompactBar();
         }
 
         private void RestoreEmbed()
@@ -746,6 +1107,7 @@ namespace OpenMirror
                 StartEmbed();
                 Log("[ui] mirror docked back in");
             }
+            RebuildCompactBar();
         }
 
         private void OpenWireless()

@@ -47,10 +47,23 @@ Then pick your device in **Device** and press **Connect**. The mirror appears in
   force the panel straight back on). **Screen off** / **Screen on** buttons do it live, on a
   running mirror, through the engine's own shortcut, so you never have to reconnect.
 - **Window modes** - **Pop out mirror** moves the mirror into its own window (so OpenMirror can be
-  minimised and you still see the phone); **Compact view** (`Ctrl+M`) hides the control panel;
-  **Fullscreen** (`F11`, `Esc` to leave) keeps only the phone screen; **Always on top** now applies
-  immediately. Minimising while the mirror is docked pops it out automatically and docks it again
-  when the window comes back.
+  minimised and you still see the phone); **Compact view** (`Ctrl+M`) now drops to a single slim
+  toolbar and hides the whole control panel, not just the side panel; **Fullscreen** (`F11`, `Esc`
+  to leave) keeps only the phone screen; **Always on top** applies immediately. **Pop out when
+  minimised** is a toolbar checkbox (off by default, saved to `bin\settings.json`): when ticked,
+  minimising a docked mirror pops it into its own window and restoring docks it back; with it off,
+  minimising just hides the window as usual.
+- **Compact toolbar** - **Buttons...** chooses which actions survive compact view (a checked list
+  of every action) and whether they render as icons (drawn with GDI+, cached) or short text. The
+  set is saved as `bin\settings.json`. **Full view** and **Buttons...** are always shown, so compact
+  view can always be left. Entering compact view also relaxes the window's minimum size and reshapes
+  it to the device aspect: the display size is read with `adb shell dumpsys window displays` (`cur=`,
+  which follows rotation) and falls back to `wm size`; the toolbar's own width is a floor, so the
+  buttons are never clipped. Source: `CompactButtonsForm.cs` (chooser), `ToolbarIcons.cs` (glyphs),
+  `Settings.cs` (the saved shape), `MainForm.ShapeWindowToDevice` (the fit).
+- **Phone navigation** - **Back** / **Home** / **Recents** post the engine's own `MOD+b` / `MOD+h`
+  / `MOD+s` shortcuts into the viewer window (the same mechanism Screen off/on uses), so they work
+  whether the mirror is embedded or its own window, and do not depend on window focus.
 
 - **Mirroring** - resolution cap, bitrate, audio on/off, keep-awake, phone-screen-off,
   always-on-top, embedded or free-floating window.
@@ -170,13 +183,15 @@ component of the old product is required or reused.
 
 - No .NET SDK needed: `build.ps1` compiles with
   `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe` at language level C# 5.
-  9 source files, ~308 KB exe, zero NuGet packages, zero installs.
+  12 source files, ~330 KB exe, zero NuGet packages, zero installs.
 - JSON via `System.Web.Extensions` (`JavaScriptSerializer`); P/Invoke for window embedding,
   synthetic input and the low-level keyboard hook.
 - Source map: `Native.cs` (Win32), `Adb.cs` (device transport + server-port self-healing),
   `Engine.cs` (payload + viewer process + embedding), `KeyMapper.cs` (profiles, hook, touch
   injection), `OverlayForm.cs` (calibration widgets), `MainForm.cs` (UI), `WirelessForm.cs`
-  (wireless helper), `AppIcon.cs` (window icon), `Program.cs` (entry + CLI modes).
+  (wireless helper), `AppIcon.cs` (window icon), `Program.cs` (entry + CLI modes), `Settings.cs`
+  (saved preferences), `ToolbarIcons.cs` (drawn compact-toolbar glyphs), `CompactButtonsForm.cs`
+  (the compact-toolbar chooser).
 - Icon and logo: the mark is **drawn**, not imported - `tools\IconGen.cs` builds the blue ring
   whose top-right fragment has swung out dark (`Ring` and `Lift` are the two colours, `IconSizes`
   the size list), then `.\tools\MakeIcon.ps1` writes `assets\icon.ico` (16-256 px, DIB for the

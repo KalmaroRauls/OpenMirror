@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace OpenMirror
 {
@@ -362,6 +363,36 @@ namespace OpenMirror
             return text.IndexOf("connected to", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
+        // ---- on-screen keyboard control ----------------------------------------
+        /// <summary>
+        /// Asks the phone whether it shows its own keyboard when a real keyboard is plugged in.
+        /// Returns "0" (no) or "1" (yes). Empty means the phone did not answer.
+        /// </summary>
+        public string GetShowImeWithHardKeyboard(string serial)
+        {
+            return Run(DeviceFlag(serial) + " shell settings get secure show_ime_with_hard_keyboard", 15000)
+                .All.Replace("\r", " ").Replace("\n", " ").Trim();
+        }
+
+        /// <summary>
+        /// Tells the phone to keep its pop-up keyboard hidden when a real keyboard is attached.
+        /// Some phones (like OnePlus/Oppo) only notice the change if the value actually changes,
+        /// so we flip it to 1 and then back to 0 to make the phone re-read it.
+        /// </summary>
+        public void ForceHideSoftKeyboard(string serial)
+        {
+            Run(DeviceFlag(serial) + " shell settings put secure show_ime_with_hard_keyboard 1", 15000);
+            System.Threading.Thread.Sleep(200);
+            Run(DeviceFlag(serial) + " shell settings put secure show_ime_with_hard_keyboard 0", 15000);
+        }
+
+        /// <summary>Puts the phone's keyboard setting back the way it was before we changed it.</summary>
+        public void RestoreShowImeWithHardKeyboard(string serial, string value)
+        {
+            if (value != "0" && value != "1") { return; }
+            Run(DeviceFlag(serial) + " shell settings put secure show_ime_with_hard_keyboard " + value, 15000);
+        }
+
         // ---- device queries ----------------------------------------------------
         public string GetProp(string serial, string prop)
         {
@@ -371,6 +402,29 @@ namespace OpenMirror
         public Result Shell(string serial, string command, int timeoutMs)
         {
             return Run(DeviceFlag(serial) + " shell " + command, timeoutMs);
+        }
+
+        /// <summary>
+        /// The device's current display size as "WxH" (empty when unknown). Reads the live
+        /// display record, which follows rotation; the physical/override size from
+        /// `wm size` does not, so it is only the fallback. Used to shape the window to the
+        /// phone in compact view.
+        /// </summary>
+        public string DisplaySize(string serial)
+        {
+            string dump = Run(DeviceFlag(serial) + " shell dumpsys window displays", 15000).All;
+            Match live = Regex.Match(dump, @"cur=(\d+)x(\d+)");
+            if (live.Success) { return live.Groups[1].Value + "x" + live.Groups[2].Value; }
+
+            string wm = Run(DeviceFlag(serial) + " shell wm size", 15000).All;
+            MatchCollection sizes = Regex.Matches(wm, @"(\d+)x(\d+)");
+            if (sizes.Count > 0)
+            {
+                // The last pair is the effective one (an "Override size" beats the physical size).
+                Match last = sizes[sizes.Count - 1];
+                return last.Groups[1].Value + "x" + last.Groups[2].Value;
+            }
+            return "";
         }
 
         /// <summary>One-shot PNG grab; works with or without the mirror engine.</summary>

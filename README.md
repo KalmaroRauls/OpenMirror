@@ -47,16 +47,29 @@ extensions, no background service, no telemetry.
   window - or popped out into its own window.
 * **Control** it: mouse and keyboard pass into the phone, with `Ctrl`/`Alt`/`Shift` chords mapped
   through to the device.
+* **Keep the phone's keyboard hidden**: while you type from the PC, the phone's own on-screen
+  keyboard can stay out of the way. The *Hide phone keyboard* checkbox (on by default) presents
+  the PC keyboard to Android as a physical keyboard, which Android will not follow with a soft
+  keyboard. The preference is put back when the mirror stops.
 * **Screen control**: blank the phone's panel while mirroring (**Screen off** / **Screen on** work
   live, without reconnecting), or keep it awake when you want that. The two are mutually exclusive
   by design - see the notes below for why.
 * **Window modes**: docked panel, **Pop out mirror** into its own window, **Compact view**
-  (`Ctrl+M`) to hide the control panel, **fullscreen** (`F11`, `Esc` to leave), always-on-top that
-  applies immediately, and an automatic pop-out when you minimise so the phone never disappears
-  along with the window.
+  (`Ctrl+M`) down to a single slim toolbar, **fullscreen** (`F11`, `Esc` to leave), and
+  always-on-top that applies immediately. **Pop out when minimised** (a toolbar checkbox, off by
+  default) moves the mirror into its own window when you minimise, so the phone stays visible.
+* **A compact view you control**: **Buttons...** picks exactly which controls stay on screen in
+  compact view, and they can be drawn as icons instead of text to save space. The window also
+  reshapes itself to the phone's own aspect ratio, so a portrait screen is not stranded in a wide
+  letterbox. The choice is saved to `bin\settings.json`; **Full view** and **Buttons...** are always
+  present, so you can never get stuck in compact view.
+* **Phone navigation**: **Back**, **Home** and **Recents** buttons drive the device through the
+  engine's own shortcuts, so they work whether the mirror is embedded or popped out.
 * **Wireless in one dialog**: flip the phone to TCP/IP over USB once, auto-detect its Wi-Fi
   address, connect over the network, disconnect, go back to USB mode, and pair with the 6-digit
-  code for Android 11+ wireless debugging.
+  code for Android 11+ wireless debugging. **Use Tailscale** fills in the phone's `100.x` tailnet
+  address (or type a MagicDNS name) so the mirror runs over a Tailscale network instead of the
+  local Wi-Fi.
 * **Key profiles and a mapper**: named profiles, per-profile JSON you can edit, and a click-through
   overlay that draws your mapped controls over the mirror so you can line them up with a game's own
   on-screen buttons.
@@ -109,6 +122,12 @@ normal window that starts when you start it.
 **Mirroring.** Pick your device, press **Connect**. The mirror appears in the panel with the phone's
 real resolution and your hardware decoder. **Stop** ends the session and cleans up the payload.
 
+**Keyboard.** *Hide phone keyboard* (on by default) keeps the phone's on-screen keyboard hidden
+while you type from the PC: OpenMirror sends your keyboard as a physical keyboard, which Android
+uses instead of the soft keyboard, and puts the device preference back when the mirror stops. If
+one particular app still forces its soft keyboard up, that is the app overriding the setting - untick
+the box to go back to normal injected key events.
+
 **Screen off / keep awake.** *Phone screen off* blanks the panel while you keep using the mirror;
 *Keep awake* holds it on. They cannot both be on - when you tick one the other switches itself off
 and the log says why (Android's `stay_on_while_plugged_in` overrides a screen-off request, so the
@@ -117,9 +136,10 @@ combination would just silently do nothing). With a session running you can also
 always-on-display behaviour.
 
 **Window modes.** *Pop out mirror* moves the mirror into its own window, which is what you want if
-you like minimising OpenMirror but still watching the phone; minimising while docked does that
-automatically, and restoring docks it back. *Compact view* (`Ctrl+M`) hides the side panel. `F11`
-or the fullscreen button keeps only the phone screen; `Esc` leaves it.
+you like minimising OpenMirror but still watching the phone. Tick **Pop out when minimised** to do
+that automatically when you minimise (restoring docks it back); it is off by default, so minimising
+normally just hides the window like any other app. *Compact view* (`Ctrl+M`) hides the side panel.
+`F11` or the fullscreen button keeps only the phone screen; `Esc` leaves it.
 
 **Wireless.** Open the **Wireless...** dialog once with the cable plugged in and press **1. Enable
 TCP/IP (USB)**: it reads the phone's Wi-Fi address (preferring the real WLAN interface over a VPN),
@@ -131,6 +151,13 @@ that held it) OpenMirror re-issues the connect by itself instead of losing the p
 to disconnect and to put the phone back into USB mode, plus Android 11+ pairing if you use the phone's
 own wireless debugging. Note that TCP/IP mode does not survive a phone reboot - plug in once again and
 repeat.
+
+**Over Tailscale.** Install Tailscale on both the PC and the phone and sign them into the same
+tailnet. In **Wireless...**, press **Use Tailscale** to fill in the phone's `100.x` address (it reads
+it from the device over an existing USB or LAN connection), or type the address - a MagicDNS name
+such as `phone.tailnet.ts.net` works too - then **Connect over Wi-Fi**. The phone still needs TCP/IP
+mode on (**1. Enable TCP/IP (USB)** once with the cable) or Android 11+ wireless debugging paired;
+after that the tailnet carries the mirror, so the two devices do not have to share a Wi-Fi network.
 
 **Key mapping.** Load a profile, tick *Enable mapping*, and tick *Overlay* to see where your mapped
 controls sit. The overlay is click-through and always on top, so you can drag it over the mirror
